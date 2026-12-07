@@ -16,6 +16,8 @@ import java.util.WeakHashMap;
 final class InlineThemeRenderer {
     static final String LIGHT_STYLE = "com.mugua.keyfill.style.light";
     static final String DARK_STYLE = "com.mugua.keyfill.style.dark";
+    // 输入法侧传入的键盘皮肤明暗标志；渲染样式必须跟随键盘皮肤，而非系统主题。
+    static final String IME_DARK_KEY = "com.mugua.keyfill.ime_dark";
 
     static void install(AutofillModule module, ClassLoader systemLoader) throws ReflectiveOperationException {
         String autofillPackage = "com.android.server.autofill.";
@@ -52,8 +54,12 @@ final class InlineThemeRenderer {
                     }
                     InlinePresentationSpec original = presentation.getInlinePresentationSpec();
                     Bundle originalStyle = original == null ? null : original.getStyle();
+                    // 优先按键盘皮肤明暗选样式；仅当输入法未随请求带上标志时才回退到系统主题。
+                    boolean imeDark = originalStyle != null && originalStyle.containsKey(IME_DARK_KEY)
+                            ? originalStyle.getBoolean(IME_DARK_KEY)
+                            : nightMode() == Configuration.UI_MODE_NIGHT_YES;
                     Bundle style = originalStyle == null ? null : originalStyle.getBundle(
-                            nightMode() == Configuration.UI_MODE_NIGHT_YES ? DARK_STYLE : LIGHT_STYLE);
+                            imeDark ? DARK_STYLE : LIGHT_STYLE);
                     if (style == null) {
                         return chain.proceed();
                     }

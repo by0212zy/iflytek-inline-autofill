@@ -7,6 +7,7 @@ import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -152,6 +153,12 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
     }
 
     static boolean isDark(InputMethodService service) {
+        // 最高优先级：直接采样键盘视图的实际背景色，与用户所见皮肤一致。
+        // FIGI 主题服务在部分讯飞版本上被混淆/改名，反射会失败并错误回退到系统主题。
+        Boolean sampled = sampleKeyboardDark(service);
+        if (sampled != null) {
+            return sampled;
+        }
         try {
             ClassLoader loader = service.getClassLoader();
             Class<?> figi = Class.forName("com.iflytek.figi.FIGI", false, loader);
@@ -202,6 +209,65 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
         }
         return (service.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * 采样键盘窗口内可见视图的实色背景，用亮度判断皮肤明暗。
+     * 只采集中性灰度的实色背景（键盘面板底色），跳过彩色按键高亮，避免误判。
+     * 返回 null 表示无法可靠判断，交给后续主题服务/系统配置回退。
+     */
+    private static Boolean sampleKeyboardDark(InputMethodService service) {
+        try {
+            Dialog window = service.getWindow();
+            if (window == null || window.getWindow() == null) {
+                return null;
+            }
+            View decor = window.getWindow().getDecorView();
+            if (decor == null || decor.getWidth() <= 0) {
+                return null;
+            }
+            int[] brightest = {Integer.MIN_VALUE};
+            int[] darkest = {Integer.MAX_VALUE};
+            collectBackgroundLuminance(decor, brightest, darkest, 0);
+            if (brightest[0] == Integer.MIN_VALUE) {
+                return null;
+            }
+            // 取采样到的中间色调作为面板底色代表：偏亮视为浅色皮肤。
+            int panel = (brightest[0] + darkest[0]) / 2;
+            float luminance = Color.luminance(panel | 0xff000000);
+            return luminance < 0.45f;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static void collectBackgroundLuminance(View view, int[] brightest, int[] darkest, int depth) {
+        if (view == null || depth > 8 || view.getWidth() <= 0 || view.getHeight() <= 0
+                || view.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        Drawable bg = view.getBackground();
+        if (bg instanceof ColorDrawable colorDrawable) {
+            int color = colorDrawable.getColor();
+            if (Color.alpha(color) >= 200 && isNeutral(color)) {
+                int gray = (Color.red(color) + Color.green(color) + Color.blue(color)) / 3;
+                brightest[0] = Math.max(brightest[0], gray);
+                darkest[0] = Math.min(darkest[0], gray);
+            }
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                collectBackgroundLuminance(group.getChildAt(i), brightest, darkest, depth + 1);
+            }
+        }
+    }
+
+    /** 中性灰（含略微偏冷的浅灰）才可作为面板底色样本，排除彩色主题强调色。 */
+    private static boolean isNeutral(int color) {
+        int r = Color.red(color), g = Color.green(color), b = Color.blue(color);
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        return max - min <= 18;
     }
 
     private static Boolean queryOemSkinDark(ClassLoader loader) {

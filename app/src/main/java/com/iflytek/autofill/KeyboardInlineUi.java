@@ -67,20 +67,20 @@ final class KeyboardInlineUi {
     }
 
     InlineSuggestionsRequest createRequest() {
-        boolean systemDark = isNightMode(Resources.getSystem().getConfiguration());
         boolean imeDark = isDarkTheme();
         Bundle styles = UiVersions.newStylesBuilder().addStyle(suggestionStyle(imeDark)).build();
-        if (imeDark == systemDark) {
-            styles.putBundle(InlineThemeRenderer.LIGHT_STYLE,
-                    UiVersions.newStylesBuilder().addStyle(suggestionStyle(false)).build());
-            styles.putBundle(InlineThemeRenderer.DARK_STYLE,
-                    UiVersions.newStylesBuilder().addStyle(suggestionStyle(true)).build());
-        }
+        // 始终提供深浅两套样式，并明确告知系统侧渲染器按「键盘皮肤」而非「系统主题」选择。
+        // 这样系统深色 + 键盘浅色时不会把浅灰文字画到浅色候选栏上（对比度不足导致看不清）。
+        styles.putBundle(InlineThemeRenderer.LIGHT_STYLE,
+                UiVersions.newStylesBuilder().addStyle(suggestionStyle(false)).build());
+        styles.putBundle(InlineThemeRenderer.DARK_STYLE,
+                UiVersions.newStylesBuilder().addStyle(suggestionStyle(true)).build());
+        styles.putBoolean(InlineThemeRenderer.IME_DARK_KEY, imeDark);
         InlinePresentationSpec card = new InlinePresentationSpec.Builder(
                 new Size(dp(26), dp(24)), new Size(dp(360), dp(CARD_HEIGHT_DP)))
                 .setStyle(styles)
                 .build();
-        AutofillModule.log("Inline request created");
+        AutofillModule.log("Inline request created imeDark=" + imeDark);
         return new InlineSuggestionsRequest.Builder(List.of(card))
                 .setMaxSuggestionCount(MAX_SUGGESTIONS)
                 .build();
@@ -88,8 +88,8 @@ final class KeyboardInlineUi {
 
     @SuppressLint("RestrictedApi") // AndroidX 1.3.0 encodes this styling in the system's inline view.
     private InlineSuggestionUi.Style suggestionStyle(boolean dark) {
-        int titleColor = dark ? 0xfff5f5f5 : 0xff222222;
-        int subtitleColor = dark ? 0xffc4c4c4 : 0xff595959;
+        int titleColor = dark ? 0xffffffff : 0xff1a1a1a;
+        int subtitleColor = dark ? 0xffe8e8e8 : 0xff3c3c3c;
         int iconPadding = dp(target.family == KeyboardTarget.Family.XIAO_AI ? 5 : 4);
         int iconMax = dp(target.family == KeyboardTarget.Family.XIAO_AI ? 21 : 18);
         return InlineSuggestionUi.newStyleBuilder()
