@@ -106,6 +106,10 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
     private Method candCountMethod;
 
     private boolean dark;
+    // 采样到的键盘皮肤面板主色（ARGB）。0 表示未能采样，此时回退到明暗二态默认值。
+    // 卡片底色基于它派生，从而换皮肤/改键盘颜色时自动跟随。
+    private int panelColor;
+    private long lastThemeProbe;
     private int barMode;
     private int topOffset;
     private int rowHeight;
@@ -209,6 +213,95 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
         }
         return (service.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * 采样候选栏区域的真实背景色，作为卡片底色基准。
+     * 优先取候选栏容器自身的实色背景；若其为透明，则向祖先查找最近的不透明实色。
+     * 这样切换皮肤或修改键盘颜色时，建议卡片会随真实键盘底色变化。
+     */
+    private int sampleCardBaseColor(ViewGroup candidate) {
+        try {
+            // 1) 在候选栏子树里找面积最大的不透明中性实色背景（即皮肤面板底色）。
+            long[] bestArea = {0};
+            int[] bestColor = {0};
+            // 排除我们自己注入的工具条，避免采样到卡片底色形成反馈。
+            drawPanelColor(candidate, bestArea, bestColor, 0);
+            if (bestColor[0] != 0) {
+                return bestColor[0];
+            }
+            // 2) 候选栏自身透明时，向祖先找最近的不透明实色（键盘底板）。
+            View anchor = candidate;
+            while (anchor != null) {
+                int solid = solidColorOf(anchor.getBackground());
+                if (solid != 0) {
+                    return solid;
+                }
+                ViewParent parent = anchor.getParent();
+                anchor = parent instanceof View view ? view : null;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to default.
+        }
+        return 0;
+    }
+
+    /** 递归收集可见视图中面积最大的不透明中性实色，作为皮肤面板代表色。 */
+    private void drawPanelColor(View view, long[] bestArea, int[] bestColor, int depth) {
+        if (view == null || depth > 6 || view == this
+                || view.getWidth() <= 0 || view.getHeight() <= 0 || view.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        int solid = solidColorOf(view.getBackground());
+        if (solid != 0) {
+            long area = (long) view.getWidth() * view.getHeight();
+            if (area > bestArea[0] && isNeutral(solid)) {
+                bestArea[0] = area;
+                bestColor[0] = solid;
+            }
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                drawPanelColor(group.getChildAt(i), bestArea, bestColor, depth + 1);
+            }
+        }
+    }
+
+    /** 从 Drawable 中提取不透明实色；渐变/透明/无背景返回 0。 */
+    private static int solidColorOf(Drawable drawable) {
+        if (drawable instanceof ColorDrawable color) {
+            int value = color.getColor();
+            return Color.alpha(value) >= 200 ? value : 0;
+        }
+        if (drawable instanceof GradientDrawable gradient) {
+            ColorStateList colors = gradient.getColor();
+            if (colors != null) {
+                int value = colors.getColorForState(new int[]{android.R.attr.state_enabled},
+                        colors.getDefaultColor());
+                if (Color.alpha(value) >= 200) {
+                    return value;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * 由面板底色派生卡片底色：浅色皮肤用略亮于面板的白，深色皮肤用略亮于面板的灰，
+     * 保证与真实皮肤同色系且始终可区分。
+     */
+    private static int deriveCardColor(int panel, boolean dark) {
+        if (panel == 0) {
+            return dark ? 0x2bffffff : 0xffffffff;
+        }
+        // 深色皮肤：面板向白提亮约 16%，形成清晰但不刺眼的深灰胶囊；
+        // 浅色皮肤：向白提亮约 32%，得到明显亮于面板的白卡片，仍保留皮肤色调。
+        float lift = dark ? 0.16f : 0.32f;
+        int r = Color.red(panel), g = Color.green(panel), b = Color.blue(panel);
+        return Color.rgb(
+                (int) (r + (255 - r) * lift),
+                (int) (g + (255 - g) * lift),
+                (int) (b + (255 - b) * lift));
     }
 
     /**
@@ -368,6 +461,18 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
         return new RippleDrawable(ColorStateList.valueOf(isDark ? 0x24ffffff : 0x19000000), shape, null);
     }
 
+    /** 绑定时采样一次候选栏底色；渲染每张卡片前调用，使卡片底色随真实皮肤变化。 */
+    void refreshCardColor(ViewGroup candidate) {
+        int sampled = sampleCardBaseColor(candidate);
+        if (sampled == panelColor) {
+            return;
+        }
+        panelColor = sampled;
+        for (GradientDrawable shape : slotShapes) {
+            shape.setColor(deriveCardColor(panelColor, dark));
+        }
+    }
+
     @Override
     public View attach(ViewGroup host) {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -402,6 +507,12 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
         syncTheme();
         ViewGroup candNext = findDescendantByClass(inputView, CAND_NEXT_CLASS);
         ViewGroup smartLine = findDescendantByClass(inputView, SMART_LINE_CLASS);
+        // 每帧跟随真实候选栏底色；换皮肤/改键盘颜色时卡片自动变色。
+        long now = System.currentTimeMillis();
+        if (now - lastThemeProbe > 220) {
+            lastThemeProbe = now;
+            refreshCardColor(candNext != null ? candNext : smartLine != null ? smartLine : inputView);
+        }
         View keyGrid = findShownKeyGrid();
         Object topBar = resolveClassicTopBar(keyGrid);
         int prevMode = barMode;
@@ -605,7 +716,9 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
     }
 
     private void applyModePadding() {
-        setPadding(leftPad, topPad, rightPad, bottomPad);
+        // 上下留白取均值并对称施加，保证建议条在候选栏内垂直居中（避免上窄下宽的错位感）。
+        int vertical = (topPad + bottomPad) / 2;
+        setPadding(leftPad, vertical, rightPad, vertical);
     }
 
     private void syncTheme() {
@@ -1230,8 +1343,8 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
         return viewId == 0 || root == null ? null : root.findViewById(viewId);
     }
 
-    private static void applySlotStyle(GradientDrawable shape, boolean dark) {
-        shape.setColor(dark ? 0x2bffffff : 0xffffffff);
+    private void applySlotStyle(GradientDrawable shape, boolean dark) {
+        shape.setColor(deriveCardColor(panelColor, dark));
         shape.setStroke(0, Color.TRANSPARENT);
     }
 

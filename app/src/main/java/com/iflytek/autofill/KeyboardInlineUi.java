@@ -59,7 +59,10 @@ final class KeyboardInlineUi {
     private final Handler main = new Handler(Looper.getMainLooper());
     private List<InlineSuggestion> pending = List.of();
     private View strip;
+    // 上一次的建议条：收到新响应时先保留，待新卡片就绪后再移除，避免删除重输时的空窗闪烁。
+    private View retiringStrip;
     private int responseVersion;
+    private final Runnable retireStrip = () -> removeStrip(retiringStrip);
 
     KeyboardInlineUi(InputMethodService service, KeyboardTarget target) {
         this.service = service;
@@ -118,11 +121,25 @@ final class KeyboardInlineUi {
     }
 
     void receive(InlineSuggestionsResponse response) {
-        clear();
+        // 不再先清空：把旧条转为 retiring，新卡片就绪后再移除，消除"删除→重新显示"的空窗。
+        responseVersion++;
+        // 若上一条尚未被替换（快速连续响应），先移除，避免多条堆积残留。
+        if (retiringStrip != null) {
+            main.removeCallbacks(retireStrip);
+            removeStrip(retiringStrip);
+        }
+        retiringStrip = strip;
+        strip = null;
         pending = response.getInlineSuggestions();
         if (!pending.isEmpty()) {
             AutofillModule.log("Inline suggestions received");
             showWhenLaidOut();
+        } else {
+            // 空响应（密码被删空等）：延迟移除旧条，给新响应一个短窗口，避免闪烁。
+            if (retiringStrip != null) {
+                main.removeCallbacks(retireStrip);
+                main.postDelayed(retireStrip, 90);
+            }
         }
     }
 
@@ -144,10 +161,24 @@ final class KeyboardInlineUi {
     void clear() {
         responseVersion++;
         pending = List.of();
-        if (strip != null && strip.getParent() instanceof ViewGroup parent) {
-            parent.removeView(strip);
-        }
+        main.removeCallbacks(retireStrip);
+        removeStrip(strip);
         strip = null;
+        removeStrip(retiringStrip);
+        retiringStrip = null;
+    }
+
+    private static void removeStrip(View view) {
+        if (view != null && view.getParent() instanceof ViewGroup parent) {
+            parent.removeView(view);
+        }
+    }
+
+    /** 新卡片已显示，移除并为旧的延迟移除任务兜底。 */
+    private void removeRetiringStrip() {
+        main.removeCallbacks(retireStrip);
+        removeStrip(retiringStrip);
+        retiringStrip = null;
     }
 
     private void showWhenLaidOut() {
@@ -155,7 +186,8 @@ final class KeyboardInlineUi {
             return;
         }
         int version = responseVersion;
-        main.post(() -> tryRender(version, 20));
+        // 立即尝试首帧；仅在候选栏尚未布局时才退化为短间隔轮询，降低"删除后重新显示"延迟。
+        tryRender(version, 12);
     }
 
     private void tryRender(int version, int attempts) {
@@ -178,7 +210,7 @@ final class KeyboardInlineUi {
             }
         }
         if (attempts > 1) {
-            main.postDelayed(() -> tryRender(version, attempts - 1), 24);
+            main.postDelayed(() -> tryRender(version, attempts - 1), 10);
         } else {
             AutofillModule.log("Inline candidate area unavailable");
         }
@@ -299,6 +331,7 @@ final class KeyboardInlineUi {
                             slot.setVisibility(View.VISIBLE);
                             if (strip == null) {
                                 strip = attachStrip(candidate, bar, rowLayout, overlayInset);
+                                removeRetiringStrip();
                                 AutofillModule.log("Inline card attached in " + target.packageName);
                             }
                         });
@@ -392,6 +425,7 @@ final class KeyboardInlineUi {
                             slot.setVisibility(View.VISIBLE);
                             if (strip == null) {
                                 strip = toolbar.attach(candidate);
+                                removeRetiringStrip();
                                 AutofillModule.log("Inline card attached in " + target.packageName);
                             }
                         });
