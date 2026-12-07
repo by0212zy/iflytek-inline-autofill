@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_name">讯飞内联自动填充</string>
+    <string name="module_description">为讯飞输入法补齐原生键盘内嵌自动填充建议（基于 libxposed API 102）</string>
+    <string name="ime_wechat">微信输入法</string>
+    <string name="ime_xiaoai">超级小爱输入法</string>
+    <string name="ime_sogou">搜狗输入法</string>
+    <string name="ime_sogou_xiaomi">搜狗输入法小米版</string>
+    <string name="ime_baidu">百度输入法</string>
+    <string name="ime_baidu_xiaomi">百度输入法小米版</string>
+    <string name="ime_iflytek">讯飞输入法</string>
+    <string name="ime_iflytek_xiaomi">讯飞输入法小米版</string>
+    <string name="ime_doubao">豆包输入法</string>
+</resources>
