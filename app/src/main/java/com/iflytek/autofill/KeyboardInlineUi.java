@@ -657,6 +657,11 @@ final class KeyboardInlineUi {
             setHorizontalScrollBarEnabled(false);
             setOverScrollMode(View.OVER_SCROLL_NEVER);
             setFillViewport(true);
+            // 尾部留白：让最后一张卡片能完整滚入视口，避免右侧被裁剪视口切掉一部分。
+            // 关闭 clipToPadding，卡片才可绘制进这段尾部内边距。
+            int tail = Math.round(28 * context.getResources().getDisplayMetrics().density);
+            setPadding(0, 0, tail, 0);
+            setClipToPadding(false);
             addView(cards, new LayoutParams(WRAP_CONTENT, MATCH_PARENT));
         }
 

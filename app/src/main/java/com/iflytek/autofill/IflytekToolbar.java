@@ -1345,7 +1345,8 @@ final class IflytekToolbar extends LinearLayout implements ImeToolbar, ViewTreeO
 
     private void applySlotStyle(GradientDrawable shape, boolean dark) {
         shape.setColor(deriveCardColor(panelColor, dark));
-        shape.setStroke(0, Color.TRANSPARENT);
+        // 清晰的深色描边：让建议卡片在任意皮肤下都有明确边界，浅色皮肤用中灰、深色皮肤用更深的灰。
+        shape.setStroke(dp(1), dark ? 0xff5f6368 : 0xff9aa0a6);
     }
 
     private int id(String name) {
